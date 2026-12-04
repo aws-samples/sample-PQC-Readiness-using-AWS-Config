@@ -7,6 +7,10 @@ import boto3
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
+# Created once per container, reused across invocations
+cloudfront = boto3.client('cloudfront')
+config = boto3.client('config')
+
 # shortcut: PQ-ready list only holds policies verified by openssl (X25519MLKEM768 negotiated); extend when AWS documents more.
 CF_PQC_POLICIES = ['TLSv1.3_2025', 'TLSv1.2_2021']
 # Viewer policies that still accept TLS 1.0 / 1.1
@@ -21,8 +25,7 @@ def lambda_handler(event, context):
     alias_suffix = params.get('aliasSuffix', '')  # empty = all distributions
 
     evaluations = []
-    paginator = boto3.client('cloudfront').get_paginator('list_distributions')
-    for page in paginator.paginate():
+    for page in cloudfront.get_paginator('list_distributions').paginate():
         for dist in page.get('DistributionList', {}).get('Items', []):
             aliases = dist.get('Aliases', {}).get('Items', [])
             if alias_suffix and not any(a.endswith(alias_suffix) for a in aliases):
@@ -30,9 +33,10 @@ def lambda_handler(event, context):
             evaluations.append(evaluate(dist, aliases, check_type))
 
     # PutEvaluations accepts at most 100 per call
-    config = boto3.client('config')
     for i in range(0, len(evaluations), 100):
-        config.put_evaluations(Evaluations=evaluations[i:i + 100], ResultToken=event['resultToken'])
+        resp = config.put_evaluations(Evaluations=evaluations[i:i + 100], ResultToken=event['resultToken'])
+        if resp.get('FailedEvaluations'):
+            raise RuntimeError(f"PutEvaluations rejected: {resp['FailedEvaluations']}")
     logger.info(f"Evaluated {len(evaluations)} distributions ({check_type})")
 
 

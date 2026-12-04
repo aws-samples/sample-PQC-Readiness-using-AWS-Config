@@ -26,6 +26,7 @@ sam deploy -t template-cloudfront.yaml --region "$REGION" --stack-name "$STACK_N
 
 # Trigger first evaluation instead of waiting for the 24h schedule
 aws configservice start-config-rules-evaluation --region "$REGION" \
-    --config-rule-names pqc-cloudfront-pqc-compliance pqc-cloudfront-legacy-tls
+    --config-rule-names pqc-cloudfront-pqc-compliance pqc-cloudfront-legacy-tls \
+    || echo "[WARNING] Could not trigger evaluation now; rules run on their 24h schedule." >&2
 
 echo "Done. Check: aws configservice get-compliance-details-by-config-rule --region $REGION --config-rule-name pqc-cloudfront-pqc-compliance"

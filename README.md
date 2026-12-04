@@ -96,7 +96,7 @@ The script automatically:
 
 CloudFront is a global service, so its rules are a separate stack (`installation/template-cloudfront.yaml`) that does not affect the regional stacks above.
 
-**Prerequisite: an AWS Config recorder in us-east-1.** The rules can be created without one, but Config does not run them (no Lambda invocation, no results) until a recorder exists. If us-east-1 has none, create one that records only CloudFront distributions (the S3 bucket must allow `config.amazonaws.com` to write to `AWSLogs/<account-id>/Config/*`):
+**Prerequisite: an AWS Config recorder in us-east-1.** The rules can be created without one, but Config does not run them (no Lambda invocation, no results) until a recorder exists. Check first with `aws configservice describe-configuration-recorders --region us-east-1`. **Skip the commands below if a recorder named `default` already exists**: they would replace its recording group and delivery channel. If us-east-1 has none, create one that records only CloudFront distributions (the S3 bucket must allow `config.amazonaws.com` to write to `AWSLogs/<account-id>/Config/*`):
 
 ```bash
 cat > recorder.json <<EOF
