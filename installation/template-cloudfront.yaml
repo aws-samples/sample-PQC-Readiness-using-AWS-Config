@@ -1,0 +1,75 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'PQC and Legacy TLS Config rules for CloudFront (global service: deploy in us-east-1 only, independent of the regional scanner stack)'
+
+Parameters:
+  AliasSuffix:
+    Type: String
+    Default: ''
+    Description: 'Optional filter: only evaluate distributions with an alias ending in this suffix (empty = all distributions)'
+
+Globals:
+  Function:
+    Timeout: 300
+    MemorySize: 256
+    Runtime: python3.12
+    Tracing: Active
+
+Resources:
+  CloudFrontComplianceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: pqc-cloudfront-compliance
+      CodeUri: ../lambda-functions/cloudfront-pqc-compliance/
+      Handler: cloudfront-pqc.lambda_handler
+      Description: 'PQC and Legacy TLS compliance scanner for CloudFront viewer security policies'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - cloudfront:ListDistributions
+                - config:PutEvaluations
+              Resource: '*'
+
+  ConfigInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CloudFrontComplianceFunction
+      Action: lambda:InvokeFunction
+      Principal: config.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+
+  CloudFrontPQCRule:
+    Type: AWS::Config::ConfigRule
+    DependsOn: ConfigInvokePermission
+    Properties:
+      ConfigRuleName: 'pqc-cloudfront-pqc-compliance'
+      Description: 'Checks if CloudFront viewer security policy is PQC-ready'
+      InputParameters:
+        checkType: 'PQC'
+        aliasSuffix: !Ref AliasSuffix
+      Source:
+        Owner: CUSTOM_LAMBDA
+        SourceIdentifier: !GetAtt CloudFrontComplianceFunction.Arn
+        SourceDetails:
+          - EventSource: aws.config
+            MessageType: ScheduledNotification
+            MaximumExecutionFrequency: TwentyFour_Hours
+
+  CloudFrontLegacyTLSRule:
+    Type: AWS::Config::ConfigRule
+    DependsOn: ConfigInvokePermission
+    Properties:
+      ConfigRuleName: 'pqc-cloudfront-legacy-tls'
+      Description: 'Flags CloudFront viewer security policies that allow TLS 1.0 or 1.1'
+      InputParameters:
+        checkType: 'LEGACY_TLS'
+        aliasSuffix: !Ref AliasSuffix
+      Source:
+        Owner: CUSTOM_LAMBDA
+        SourceIdentifier: !GetAtt CloudFrontComplianceFunction.Arn
+        SourceDetails:
+          - EventSource: aws.config
+            MessageType: ScheduledNotification
+            MaximumExecutionFrequency: TwentyFour_Hours
