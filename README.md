@@ -92,6 +92,39 @@ The script automatically:
 
 **That's it!** The scanner is now monitoring your ELB and API Gateway resources across all deployed regions.
 
+#### Step 3 (optional): Deploy CloudFront Rules (us-east-1 only)
+
+CloudFront is a global service, so its rules are a separate stack (`installation/template-cloudfront.yaml`) that does not affect the regional stacks above.
+
+**Prerequisite: an AWS Config recorder in us-east-1.** The rules can be created without one, but Config does not run them (no Lambda invocation, no results) until a recorder exists. If us-east-1 has none, create one that records only CloudFront distributions (the S3 bucket must allow `config.amazonaws.com` to write to `AWSLogs/<account-id>/Config/*`):
+
+```bash
+cat > recorder.json <<EOF
+{"name":"default","roleARN":"arn:aws:iam::<account-id>:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig",
+ "recordingGroup":{"allSupported":false,"includeGlobalResourceTypes":false,
+ "resourceTypes":["AWS::CloudFront::Distribution"],
+ "recordingStrategy":{"useOnly":"INCLUSION_BY_RESOURCE_TYPES"}}}
+EOF
+aws configservice put-configuration-recorder --region us-east-1 --configuration-recorder file://recorder.json
+aws configservice put-delivery-channel --region us-east-1 --delivery-channel name=default,s3BucketName=<bucket>
+aws configservice start-configuration-recorder --region us-east-1 --configuration-recorder-name default
+```
+
+`deploy-cloudfront.sh` prints a warning when no recorder exists.
+
+```bash
+cd installation
+chmod +x deploy-cloudfront.sh
+
+# All distributions in the account
+./deploy-cloudfront.sh
+
+# Only distributions with an alias ending in a suffix
+./deploy-cloudfront.sh .example.com
+```
+
+This creates `pqc-cloudfront-pqc-compliance` and `pqc-cloudfront-legacy-tls`. They run every 24 hours (periodic), and the script triggers the first evaluation.
+
 ---
 
 ## Multi-Account Deployment (Organizations)
@@ -268,7 +301,7 @@ aws configservice start-config-rules-evaluation \
 
 ### What This Solution Provides
 
-**4 Config Rules monitoring 2 critical security checks:**
+**6 Config Rules monitoring 2 critical security checks:**
 
 | Rule Name | Service | Check Type | Reports |
 |-----------|---------|------------|---------|
@@ -276,10 +309,15 @@ aws configservice start-config-rules-evaluation \
 | `elb-legacy-tls` | ELB/ALB/NLB | Allows TLS 1.0/1.1? | NON_COMPLIANT if any listener allows legacy TLS |
 | `apigateway-pqc-compliance` | API Gateway | PQC Enabled? | COMPLIANT if all domains use PQC policies |
 | `apigateway-legacy-tls` | API Gateway | Allows TLS 1.0/1.1? | NON_COMPLIANT if any domain allows legacy TLS |
+| `pqc-cloudfront-pqc-compliance` | CloudFront (us-east-1 stack) | PQC Enabled? | COMPLIANT if viewer policy is `TLSv1.3_2025` or `TLSv1.2_2021` |
+| `pqc-cloudfront-legacy-tls` | CloudFront (us-east-1 stack) | Allows TLS 1.0/1.1? | NON_COMPLIANT if viewer policy is `SSLv3`, `TLSv1`, `TLSv1_2016` or `TLSv1.1_2016` |
 
-**2 Lambda Functions powered by explicit policy allowlists:**
+The two CloudFront rules are deployed separately (see Step 3 above). The CloudFront PQC allowlist (`CF_PQC_POLICIES` in `lambda-functions/cloudfront-pqc-compliance/cloudfront-pqc.py`) only contains policies verified with `openssl s_client -groups X25519MLKEM768`; extend it as AWS documents more.
+
+**3 Lambda Functions powered by explicit policy allowlists:**
 - `ELBComplianceFunction` - Evaluates ELB/ALB/NLB listener security policies
 - `APIGatewayComplianceFunction` - Evaluates API Gateway domain security policies
+- `CloudFrontComplianceFunction` - Evaluates CloudFront viewer security policies (separate us-east-1 stack)
 
 Each Lambda accepts a `checkType` parameter (`PQC` or `LEGACY_TLS`) to perform the appropriate check.
 
@@ -325,9 +363,9 @@ TLS_1_0  (allows TLS 1.0, 1.1, 1.2, 1.3)
 - ELB/ALB/NLB listeners with HTTPS/TLS/TCP_SSL
 - API Gateway Regional endpoints
 - API Gateway Private endpoints
+- CloudFront distributions (separate us-east-1 stack, viewer security policy only)
 
 **❌ Excluded (NOT_APPLICABLE):**
-- CloudFront distributions (PQC enabled by default)
 - API Gateway Edge-optimized endpoints (inherit CloudFront PQC)
 
 ---
